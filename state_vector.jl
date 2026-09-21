@@ -137,7 +137,6 @@ function create_statevector(
         # we need the splatting operator `...` to add all of them separately, rather than
         # adding a vector of SVEs.
         sve_co2_profile = RE.GasVMRProfileSVE(
-            length(gas_co2.vmr_levels),
             gas_co2, # Gas absorber
             Unitful.ppm, # Unit
         )
