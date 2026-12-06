@@ -775,6 +775,8 @@ function main(barrier_channel, sync_channel, ARGS_in)
         mo1["solvers"] = ["single"]
         mo1["add"] = true
         mo1["sun_normalized"] = true
+        mo1["spectral_phase_function"] = !(args["constant_phasefunction"])
+        mo1["n_coefs"] = 3
         mo1["streams"] = 2
         mo1["options"] = [
             "output_at_levels",
@@ -799,6 +801,8 @@ function main(barrier_channel, sync_channel, ARGS_in)
         mo2["solvers"] = ["two_stream"]
         mo2["add"] = true
         mo2["sun_normalized"] = true
+        mo2["spectral_phase_function"] = !(args["constant_phasefunction"])
+        mo2["n_coefs"] = 3
         mo2["streams"] = 2
         mo2["options"] = [
             "output_at_levels",
@@ -832,6 +836,7 @@ function main(barrier_channel, sync_channel, ARGS_in)
         hmo1["solvers"] = ["single"]
         hmo1["add"] = true
         hmo1["sun_normalized"] = true
+        hmo1["spectral_phase_function"] = !(args["constant_phasefunction"])
         hmo1["streams"] = Nhigh
         hmo1["options"] = [
             "output_at_levels",
@@ -857,6 +862,8 @@ function main(barrier_channel, sync_channel, ARGS_in)
         hmo2["solvers"] = ["two_os"]
         hmo2["add"] = true
         hmo2["sun_normalized"] = true
+        hmo1["spectral_phase_function"] = !(args["constant_phasefunction"])
+        
         hmo2["streams"] = Nhigh
         hmo2["options"] = [
             "output_at_levels",
@@ -871,6 +878,7 @@ function main(barrier_channel, sync_channel, ARGS_in)
         hmo3["solvers"] = ["eig_bvp"]
         hmo3["add"] = true
         hmo3["sun_normalized"] = true
+        hmo1["spectral_phase_function"] = !(args["constant_phasefunction"])
         hmo3["streams"] = Nhigh
         hmo3["options"] = [
             "output_at_levels",

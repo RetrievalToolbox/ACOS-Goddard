@@ -127,6 +127,11 @@ function parse_commandline(ARGS_input)
             arg_type = Bool
             required = false
             default = true
+        "--constant_phasefunction"
+            help = "Ignore the spectrally varying scattering phase function"
+            arg_type = Bool
+            required = false
+            default = true
     end
 
     return parse_args(ARGS_input, s)
