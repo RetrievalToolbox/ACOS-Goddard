@@ -480,13 +480,16 @@ function process_snid(
 
 
     # Adjust the prior covariance if wanted
-    if !isnothing(co2_cov)
-        # CO2 cov is a matrix here
-        for (idx1,sve1) in RE.StateVectorIterator(state_vector, RE.GasVMRProfileSVE)
-            for (idx2,sve2) in RE.StateVectorIterator(state_vector, RE.GasVMRProfileSVE)
-                solver.prior_covariance[idx1, idx2] = co2_cov[sve1.level, sve2.level]
-            end
-        end
+
+    if !isnothing(atm_co2) & !isnothing(co2_cov)
+	# (only works if there is a CO2 gas, and a prior
+        #  covariance matrix is supplied..)
+        RE.insert_gas_prior_covariance_matrix!(
+            solver.prior_covariance,
+            atm_co2,
+            solver.state_vector,
+            co2_cov
+        )
     end
 
     # Perform the iterations
