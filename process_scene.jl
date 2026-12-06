@@ -566,7 +566,7 @@ function process_snid(
         state_vector
     )
 
-    if (nprocs() > 1) # Only output in single-process mode
+    if (nprocs() == 1) # Only output in single-process mode
         RE.print_posterior(solver)
     end
 
