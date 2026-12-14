@@ -246,7 +246,7 @@ function process_snid(
         elseif sve.aerosol.aerosol_name == "Ice" # Ice cloud
             # Ice cloud height is 100 hPa below the tropopause height
             ptropo = met[snid]["tropopause_pressure_met"]
-            ice_height = ustrip(buf.scene.atmosphere.pressure_unit, ptropo - 100.0u"hPa") /
+            ice_height = ustrip(buf.scene.atmosphere.pressure_unit, ptropo + 100.0u"hPa") /
                 buf.scene.atmosphere.pressure_levels[end]
             @info "Tropopause height is: $(ptropo)"
             @info "Setting ice cloud height to $(ice_height)."
