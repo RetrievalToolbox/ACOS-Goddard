@@ -457,7 +457,7 @@ function process_snid(
             )
 
         # Check the spike flag and enhance noise when spikes occur
-        loc_spike = findall(scene_inputs[spec]["spike_eof"][:,fp_idx,frame_idx] .>= 3)
+        loc_spike = findall(scene_inputs[spec]["spike_eof"][snid] .>= 3)
         meas_noise[spec][loc_spike] .= MaxMS[spec]
 
     end
@@ -537,12 +537,12 @@ function process_snid(
 
         # Manually push gamma to 1000 when we get closer to the solution for better
         # convergence. Or keep the current gamma if > 1000.
-
+        #=
         if (all_chi2_small)
             solver.gamma = max(1000, solver.gamma)
             @info "Setting LM-γ to $(solver.gamma)"
         end
-
+        =#
 
         @info "LM-γ: $(solver.gamma)"
 

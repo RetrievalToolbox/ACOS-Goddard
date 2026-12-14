@@ -63,11 +63,13 @@ Reads necessary retrieval inputs from NASA ACOS L1bSc, L2Met and L2CPr (optional
 
 ## Details
 
-This function reads in the whole-orbit scene and instrument data needed to run XGAS
-retrievals. Many quantities read from the corresponding files are supplied with physical
-units via the Unitful.jl package. The units of the quantities are not explicity stated in
-the source HDF5 files, however the can (mostly) be inferred or looked up in the official
-OCO documents (see below).
+    This function reads the scene and instrument data needed to run XGAS retrievals for the
+    requested sounding ID(s). Large L1b datasets (radiances, spike EOFs, Stokes
+    coefficients) are read as per-sounding hyperslabs, not as full arrays. Many quantities
+    read from the corresponding files are supplied with physical units via the Unitful.jl
+    package. The units of the quantities are not explicity stated in the source HDF5 files,
+    however the can (mostly) be inferred or looked up in the official OCO documents (see
+    below).
 
 The results are generally stored in dictionaries, whose keys are either sounding IDs
 themselves, or, when appropriate, the keys would be e.g. the OCO footprint number. For
@@ -135,6 +137,7 @@ function OCO_read_inputs_from_l1b_and_met(
     =#
     meas_full_dict = Dict() # sounding ID -> full-range measured radiance
     stokes_coefs_dict = Dict() # sounding ID -> Stokes coefficients per scene
+    spike_eof_dict = Dict() # sounding ID -> spike EOF per scene
     sza_dict = Dict() # sounding ID -> SZA per scene
     saa_dict = Dict() # sounding ID -> SAA per scene
     sounding_qual_dict = Dict() # sounding ID -> sounding quality flag
@@ -165,15 +168,12 @@ function OCO_read_inputs_from_l1b_and_met(
 
     @info "Reading retrieval inputs"
 
-    @info "Loading measurement arrays."
     band_name = RE.OCO_band_index_to_string(band_idx)
-    meas_full_array = l1b_h5["/SoundingMeasurements/radiance_$(band_name)"][:,:,:]
 
-    if length(size(l1b_h5["/FootprintGeometry/footprint_stokes_coefficients"])) == 4
-        stokes_coefs_full_array = l1b_h5["/FootprintGeometry/footprint_stokes_coefficients"][:,:,:,:]
-    else
-        stokes_coefs_full_array = l1b_h5["/FootprintGeometry/footprint_stokes_coefficients"][1,:,:,:,:]
-    end
+    # Stokes coefficients come in a 4D or 5D flavor depending on L1b file version; the
+    # per-sounding slice is read in the packing loop below.
+    stokes_ds = l1b_h5["/FootprintGeometry/footprint_stokes_coefficients"]
+    stokes_is_4d = length(size(stokes_ds)) == 4
 
     sza = l1b_h5["/SoundingGeometry/sounding_solar_zenith"][:,:] * u"°"
     saa = l1b_h5["/SoundingGeometry/sounding_solar_azimuth"][:,:] * u"°"
@@ -182,9 +182,8 @@ function OCO_read_inputs_from_l1b_and_met(
     solar_distance = l1b_h5["/SoundingGeometry/sounding_solar_distance"][:,:] * u"m"
     sounding_qual = l1b_h5["/SoundingGeometry/sounding_qual_flag"][:,:]
 
-    @info "Loading bad samples and spike flags."
+    @info "Loading bad samples."
     bad_samples = l1b_h5["/InstrumentHeader/bad_sample_list"][:,:, band_idx]
-    spike_eof = l1b_h5["/SpikeEOF/spike_eof_weighted_residual_$(band_name)"][:,:,:]
 
     @info "Done."
 
@@ -193,8 +192,20 @@ function OCO_read_inputs_from_l1b_and_met(
 
         footprint_idx, frame_idx = fp_frame_idx_dict[snid]
 
-        meas_full_dict[snid] = @views meas_full_array[:, footprint_idx, frame_idx]
-        stokes_coefs_dict[snid] = @views stokes_coefs_full_array[:, band_idx, footprint_idx, frame_idx]
+        meas_full_dict[snid] =
+            l1b_h5["/SoundingMeasurements/radiance_$(band_name)"][:, footprint_idx, frame_idx]
+
+        if stokes_is_4d
+            stokes_coefs_dict[snid] =
+                stokes_ds[:, band_idx, footprint_idx, frame_idx]
+        else
+            stokes_coefs_dict[snid] =
+                stokes_ds[1, :, band_idx, footprint_idx, frame_idx]
+        end
+
+        spike_eof_dict[snid] =
+            l1b_h5["/SpikeEOF/spike_eof_weighted_residual_$(band_name)"][:, footprint_idx, frame_idx]
+
         sza_dict[snid] = sza[footprint_idx, frame_idx]
         saa_dict[snid] = saa[footprint_idx, frame_idx]
         doppler_factor_dict[snid] = relative_velocity[footprint_idx, frame_idx] ./ RE.SPEED_OF_LIGHT
@@ -223,7 +234,7 @@ function OCO_read_inputs_from_l1b_and_met(
         "isrf" => isrf_table_dict,
         "dispersion" => disp_coef_dict,
         "snr_coef" => snr_coef_dict,
-        "spike_eof" => spike_eof,
+        "spike_eof" => spike_eof_dict,
         "bad_samples" => bad_samples,
         "sza" => sza_dict,
         "saa" => saa_dict,

@@ -105,16 +105,6 @@ function main(barrier_channel, sync_channel, ARGS_in)
         sounding_id_list = parse.(Ref(Int), sounding_id_list_txt)
     end
 
-    # Each worker grabs its own share:
-    sounding_id_list = distribute_work(sounding_id_list)[myid()]
-
-    if length(sounding_id_list) > 0
-        @info "[MAIN] ACOS-Goddard will process N=$(length(sounding_id_list)) scenes."
-    else
-        @info "[MAIN] No soundings to process. Exiting."
-        return
-    end
-
     # Parse the spectral windows
     spec_array = [parse(Int, x) for x in split(args["spec"], ",")]
 
@@ -224,15 +214,7 @@ function main(barrier_channel, sync_channel, ARGS_in)
             @info "[MAIN] Scaling CO2 cross sections for weak CO2 by " *
                 "$(args["co2_scale_weak"])"
             idx_weak = findall(abscos["CO2"].ww * abscos["CO2"].ww_unit .< 2.0u"µm")
-
-            # Note that data order is different between ABSCO and ABSCOAER data
-            # ABSCOAER has H2O VMR, p, T, spectral
-            # ABSCO has spectral, H2O VMR, p, T
-            if (abscos["CO2"] isa ABSCOAERSpectroscopy4D)
-                idx = (:,:,:,idx_weak)
-            else
-                idx = (idx_weak,:,:,:)
-            end
+            idx = (idx_weak,:,:,:)
 
             abscos["CO2"].cross_section[idx...] .*= args["co2_scale_weak"]
 
@@ -240,13 +222,7 @@ function main(barrier_channel, sync_channel, ARGS_in)
             @info "Scaling CO2 cross sections for strong CO2 by " *
                 "$(args["co2_scale_strong"])"
             idx_strong = findall(abscos["CO2"].ww * abscos["CO2"].ww_unit .> 2.0u"µm")
-
-            # Note that data order is different between ABSCO and ABSCOAER data
-            if (abscos["CO2"] isa ABSCOAERSpectroscopy4D)
-                idx = (:,:,:,idx_strong)
-            else
-                idx = (idx_strong,:,:,:)
-            end
+            idx = (idx_strong,:,:,:)
 
             abscos["CO2"].cross_section[idx...] .*= args["co2_scale_strong"]
 
@@ -300,6 +276,17 @@ function main(barrier_channel, sync_channel, ARGS_in)
                 @info "[MAIN] Recieved sync signal from $(id)"
             end
         end
+    end
+
+    # Work is split only after the sync barrier: workers with no soundings return here,
+    # and a return before the sync would deadlock the root at the barrier.
+    sounding_id_list = distribute_work(sounding_id_list)[myid()]
+
+    if length(sounding_id_list) > 0
+        @info "[MAIN] ACOS-Goddard will process N=$(length(sounding_id_list)) scenes."
+    else
+        @info "[MAIN] No soundings to process. Exiting."
+        return
     end
 
     # Distributed:
@@ -445,11 +432,54 @@ function main(barrier_channel, sync_channel, ARGS_in)
 
     close(h5_oco_static)
 
+    #=
+        Read the aerosol MIE tables once; they are scene-independent. The GaussAerosol
+        objects themselves are still created per scene below, because retrieval updates
+        are written back into them, and the tropospheric AOD prior is read back out of
+        them.
+    =#
+    if args["aerosols"]
+        @info "Reading aerosol MIE tables ..."
+
+        miemom_ice = read_ACOS_aerosol(
+            "example_data/l2_aerosol_combined.h5",
+            "ice_cloud_MODIS6_deltaM_50",
+            wavelength=true
+        )
+        miemom_water = read_ACOS_aerosol(
+            "example_data/l2_aerosol_combined.h5",
+            "wc_008",
+            wavelength=true
+        )
+        miemom_strat = read_ACOS_aerosol(
+            "example_data/l2_aerosol_combined.h5",
+            "strat",
+            wavelength=true
+        )
+
+        # All five tropospheric types are pre-read; every scene picks its top two
+        trop_types = ["DU", "SS", "BC", "OC", "SO"]
+        miemom_trop = Dict(name => read_ACOS_aerosol(
+            "example_data/l2_aerosol_combined.h5",
+            name,
+            wavelength=true
+        ) for name in trop_types)
+
+        @info "... done!"
+    end
+
     # Big sounding ID loop! Note this is wrapped in a @sync as we need all workers to
     # finish at the same time. Otherwise the sharedarray from the root process would
     # cease to exist while others might still be running..
 
     for sounding_id in sounding_id_list
+
+
+	# Skip existing file!
+	if isfile("$(sounding_id).h5")
+            @info "[MAIN] File exists. Skipping sounding $(sounding_id)"
+            continue
+        end
 
         # Free up memory, maybe useful for multi-processing
         # NOTE This is generally not recommended for fast retrievals, but ACOS retrievals
@@ -549,11 +579,6 @@ function main(barrier_channel, sync_channel, ARGS_in)
                 Ice cloud
             =#
             @info "Adding ice cloud ..."
-            miemom_ice = read_ACOS_aerosol(
-                "example_data/l2_aerosol_combined.h5",
-                "ice_cloud_MODIS6_deltaM_50",
-                wavelength=true
-            )
             aer_ice = RE.GaussAerosol(
                 "Ice",
                 miemom_ice,
@@ -572,11 +597,6 @@ function main(barrier_channel, sync_channel, ARGS_in)
                 Water cloud
             =#
             @info "Adding water cloud ..."
-            miemom_water = read_ACOS_aerosol(
-                "example_data/l2_aerosol_combined.h5",
-                "wc_008",
-                wavelength=true
-            )
             aer_water = RE.GaussAerosol(
                 "Water",
                 miemom_water,
@@ -595,11 +615,6 @@ function main(barrier_channel, sync_channel, ARGS_in)
                 Stratospheric aerosol
             =#
             @info "Adding stratospheric aerosol ..."
-            miemom_strat = read_ACOS_aerosol(
-                "example_data/l2_aerosol_combined.h5",
-                "strat",
-                wavelength=true
-                );
             aer_strat = RE.GaussAerosol(
                 "ST",
                 miemom_strat,
@@ -618,7 +633,8 @@ function main(barrier_channel, sync_channel, ARGS_in)
                 Now add the two largest contributors to tropospheric aerosols from MERRA
             =#
             # These are potentially hard-coded, but really look at "/Metadata/CompositeAerosolTypes"
-            trop_types = ["DU", "SS", "BC", "OC", "SO"]
+            # (the `trop_types` list itself and their MIE tables were read in before the
+            # sounding ID loop)
 
             # (add 1 to account for 0-based vs 1-based indexing..)
             trop_idx = scene_inputs[first(spec_array)]["met"][sounding_id]["aerosol_sort_met"] .+ 1
@@ -630,13 +646,9 @@ function main(barrier_channel, sync_channel, ARGS_in)
             @info "Top two aerosols are: $(trop_chosen)"
 
             for idx in trop_choice_idx
-                @info "Reading aerosol properties for $(trop_types[idx])"
+                @info "Selecting aerosol properties for $(trop_types[idx])"
 
-                this_trop_miemom = read_ACOS_aerosol(
-                    "example_data/l2_aerosol_combined.h5",
-                    trop_types[idx],
-                    wavelength=true
-                )
+                this_trop_miemom = miemom_trop[trop_types[idx]]
 
                 # Extract height (fraction of psurf), width (fraction of psurf), AOD
                 gauss_params = scene_inputs[first(spec_array)]["met"][sounding_id]["aerosol_gauss_params_met"][:, idx]
