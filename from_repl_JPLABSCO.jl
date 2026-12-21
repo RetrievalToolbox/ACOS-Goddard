@@ -19,7 +19,7 @@ my_args = [
     "--L2Met", "./example_data/2021030111564431_inputs.h5", # Path to L2Met file
     "--L2CPr", "./example_data/2021030111564431_inputs.h5", # Path to L2CPr file
     #"--sounding_id", "2021030111564431", # Which single sounding ID to process
-    #"--sounding_id", "2021030111564431", "2021030111564431", # Which single sounding ID(s) to process
+    "--sounding_id", "2021030111564431", "2021030111564431", # Which single sounding ID(s) to process
     #"--sounding_id_list", "sounding_id_list.txt", # Which soundings (list) to process
     "--output", "./", # Path to where the output file will be written
     "--touch_init", "true", # Whether to write init-files
@@ -30,7 +30,7 @@ my_args = [
     "--co2_scale_strong", "0.998", # scaling factor for CO2 spectroscopy in strong band
     "--h2o_spec", "./data/h2o_v52.hdf", # path to H2O ABSCO file
     "--spec", "1,2,3", # spectrometers to use
-    "--polarized", "false", # use polarization in radiative transfer?
+    "--polarized", "true", # use polarization in radiative transfer?
     "--Lambertian", "false", # use Lambertian surface instead of RPV BRDF?
     "--aerosols", "true", # add aerosols to the atmosphere?
     "--retrieve_aerosols", "true", # retrieve aerosols?
@@ -43,11 +43,6 @@ my_args = [
     "--constant_phasefunction", "true", # Use a constant phase function
 ]
 
-# For distributed, we need to have channels to synchronize operations and moving the
-# spectroscopy data around:
-barrier_channel = RemoteChannel(() -> Channel{RemoteChannel}(1))
-sync_channel = RemoteChannel(() -> Channel{Any}(nworkers() - 1))
-
 if nprocs() > 1
     # For multi-processing we must @everywhere all these calls
     @everywhere my_args = $my_args
@@ -55,7 +50,7 @@ if nprocs() > 1
     @everywhere push!(ARGS, my_args...)
 
     @everywhere include("main.jl")
-    @everywhere main($barrier_channel, $sync_channel, ARGS)
+    @everywhere main(ARGS)
 else
     # In case of single processing, users might want to inspect the results contents of
     # the buffer, the solver and the forward model keyword arguments.
@@ -63,5 +58,5 @@ else
     push!(ARGS, my_args...)
 
     include("main.jl")
-    main(nothing, nothing, ARGS)
+    main(ARGS)
 end

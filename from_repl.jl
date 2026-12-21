@@ -42,11 +42,6 @@ my_args = [
     "--max_iterations", "10", # number of iterations before the retrieval is forced to stop
 ]
 
-# For distributed, we need to have channels to synchronize operations and moving the
-# spectroscopy data around:
-barrier_channel = RemoteChannel(() -> Channel{RemoteChannel}(1))
-sync_channel = RemoteChannel(() -> Channel{Any}(nworkers() - 1))
-
 if nprocs() > 1
     # For multi-processing we must @everywhere all these calls
     @everywhere my_args = $my_args
@@ -54,7 +49,7 @@ if nprocs() > 1
     @everywhere push!(ARGS, my_args...)
 
     @everywhere include("main.jl")
-    @everywhere main($barrier_channel, $sync_channel, ARGS)
+    @everywhere main(ARGS)
 else
     # In case of single processing, users might want to inspect the results contents of
     # the buffer, the solver and the forward model keyword arguments.
@@ -62,5 +57,5 @@ else
     push!(ARGS, my_args...)
 
     include("main.jl")
-    main(nothing, nothing, ARGS)
+    main(ARGS)
 end

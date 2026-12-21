@@ -42,7 +42,9 @@ function multi_filter(log_args)
     startswith(log_args.message, "[MAIN]")
 end
 
-if nprocs() > 1
+# Reduce log messages only when more than one process handles scenes (a single
+# scene-processing process produces no interleaved spam, so keep it verbose)
+if nworkers() > 1
     global_logger(ActiveFilteredLogger(multi_filter, global_logger()));
 end
 
@@ -58,6 +60,20 @@ function distribute_work(arr, nsub = nprocs())
     return [arr[i*chunk_size + 1 + min(i, remainder):(i+1)*chunk_size + min(i+1, remainder)]
             for i in 0:nsub-1]
 end
+
+#=
+    Shared ABSCO hand-off (multi-processing only)
+
+    The root process loads the ABSCO tables into SharedArrays and publishes the
+    dictionary here; workers pull a reference with `remotecall_fetch`. SharedArrays
+    serialize as shared-memory handles, so the coefficient arrays are never copied
+    over the wire. The Event latches, so a fetch that reaches the root before or
+    after the publish is handled identically: the handler simply blocks until the
+    root is done loading.
+=#
+const ABSCOS_SHARED = Ref{Any}()
+const ABSCOS_READY = Base.Event()
+get_shared_abscos() = (wait(ABSCOS_READY); ABSCOS_SHARED[])
 
 #=
     Global variables
@@ -78,7 +94,7 @@ my_type = Float64
 include("args.jl")
 
 
-function main(barrier_channel, sync_channel, ARGS_in)
+function main(ARGS_in; process_scenes::Bool = true)
 
     #=
         Prepare the paths that contain the input data
@@ -133,41 +149,26 @@ function main(barrier_channel, sync_channel, ARGS_in)
     # you the CO2 absco.
 
     #=
-        This is the ONLY part in the code, for now, in which we are making use of Julia's
-        distributed computing function. The ABSCO tables are a large chunk of the total
-        memory usage in this application. We thus let only the root process read them into
-        memory, and then share it to all workers. This is possible, because the
-        ABSCOSpectroscopy4D objects all accept SharedArrays for the coefficient array.
-        This way, we do not duplicate the array in memory, but ALL workers use the same
-        memory space.
+        The ABSCO tables are a large chunk of the total memory usage in this
+        application. We thus let only the root process read them into memory, and
+        then share the reference with all workers (see `ABSCOS_SHARED` above). This
+        is possible, because the ABSCOSpectroscopy4D objects all accept SharedArrays
+        for the coefficient array. This way, we do not duplicate the array in memory,
+        but ALL workers use the same memory space.
     =#
 
-    if nprocs() > 1
-        local absco_channel
-
-        if myid() == 1
-            # Root creates the absco coordination channel
-            absco_channel = RemoteChannel(() ->
-                Channel{Dict{String, RE.AbstractSpectroscopy}}(1))
-            # Signal to all workers that channel is ready
-            put!(barrier_channel, absco_channel)
-        else
-            # Worker takes it from the channel - whoever comes first grabs it first, and
-            # then puts it back.
-            absco_channel = take!(barrier_channel)
-            # Puts it back for the next one to grab it
-            put!(barrier_channel, absco_channel)
-        end
-    end
-
     if myid() == 1
+
+        # Fresh publish on every main() call, so repeated runs in one session cannot
+        # hand out tables with stale scale factors.
+        reset(ABSCOS_READY)
 
         @info "[MAIN] Loading spectroscopy"
 
         # Generate SharedArray only if we have multi-processing..
         distributed = nprocs() > 1
 
-        # Root channel creates the ABSCO dict, and loads the data..
+        # Root creates the ABSCO dict, and loads the data..
         abscos = Dict{String, RE.AbstractSpectroscopy}()
 
         # Find out which ABSCO loader to use.. (this is from io.jl)
@@ -219,7 +220,7 @@ function main(barrier_channel, sync_channel, ARGS_in)
             abscos["CO2"].cross_section[idx...] .*= args["co2_scale_weak"]
 
             # Apply a user-defined scale factor for CO2 spectroscopy in the strong band
-            @info "Scaling CO2 cross sections for strong CO2 by " *
+            @info "[MAIN] Scaling CO2 cross sections for strong CO2 by " *
                 "$(args["co2_scale_strong"])"
             idx_strong = findall(abscos["CO2"].ww * abscos["CO2"].ww_unit .> 2.0u"µm")
             idx = (idx_strong,:,:,:)
@@ -241,52 +242,49 @@ function main(barrier_channel, sync_channel, ARGS_in)
             @info "[MAIN] ... done!"
         end
 
-        # In case we are running with more than one process
+        # Publish the ABSCO dictionary for the workers and let their pending fetches
+        # through, so that worker setup overlaps with the rest of the root setup.
         if nprocs() > 1
-            # Put the ABSCO dict into the remote channel
-            @info "[MAIN] Root puts ABSCO into channel.."
-            put!(absco_channel, abscos)
+            ABSCOS_SHARED[] = abscos
+            notify(ABSCOS_READY)
+            yield()
         end
 
     else
 
-        if nprocs() > 1
-            @info "[MAIN] waiting for ABSCO dictionary ..."
-            # Other workers wait their turn and recieve them
-            abscos = take!(absco_channel)
-            @info "[MAIN] .. received ABSCO dictonary!"
-            # And put it back for the next one to receive..
-            put!(absco_channel, abscos)
-            @info "[MAIN] .. puts ABSCO dictonary back into channel."
-        end
+        @info "[MAIN] waiting for ABSCO dictionary ..."
+        # Pull a reference from the root (blocks until the root has finished loading).
+        abscos = remotecall_fetch(get_shared_abscos, 1)
+        @info "[MAIN] .. received ABSCO dictionary!"
 
     end # End myid() == 1
 
-    # This section is only needed for more than one process:
-    if nprocs() > 1
-        # Let all workers catch up
-        if myid() > 1
-            @info "[MAIN] .. sends sync signal"
-            put!(sync_channel, myid())
-        else
-            slist = Int[]
-            for id in 2:nprocs()
-                @info "[MAIN] Waits for signal from $(id)"
-                push!(slist, take!(sync_channel))
-                @info "[MAIN] Recieved sync signal from $(id)"
-            end
-        end
+    # Setup-only processes (the master via run.jl) return here; they never enter the
+    # scene loop, so an XRTM exit in a scene can never kill the ABSCO coordinator.
+    if !process_scenes
+        @info "[MAIN] Setup-only mode: this process will not process scenes."
+        return
     end
 
-    # Work is split only after the sync barrier: workers with no soundings return here,
-    # and a return before the sync would deadlock the root at the barrier.
-    sounding_id_list = distribute_work(sounding_id_list)[myid()]
-
-    if length(sounding_id_list) > 0
+    if nprocs() == 1
+        # Legacy single-process path (from_repl*.jl): process everything here.
         @info "[MAIN] ACOS-Goddard will process N=$(length(sounding_id_list)) scenes."
-    else
-        @info "[MAIN] No soundings to process. Exiting."
+    elseif myid() == 1
+        # The master never processes scenes; the workers handle them all.
+        @info "[MAIN] No soundings to process on this process. Exiting."
         return
+    else
+        # Scenes are split over the workers only. Chunk k belongs to pid k+1: pids are
+        # assigned sequentially, so absolute-pid indexing is stable across processes
+        # (the order of the workers() list differs between processes!).
+        sounding_id_list = distribute_work(sounding_id_list, nworkers())[myid() - 1]
+
+        if length(sounding_id_list) > 0
+            @info "[MAIN] ACOS-Goddard will process N=$(length(sounding_id_list)) scenes."
+        else
+            @info "[MAIN] No soundings to process. Exiting."
+            return
+        end
     end
 
     # Distributed:
@@ -468,15 +466,14 @@ function main(barrier_channel, sync_channel, ARGS_in)
         @info "... done!"
     end
 
-    # Big sounding ID loop! Note this is wrapped in a @sync as we need all workers to
-    # finish at the same time. Otherwise the sharedarray from the root process would
-    # cease to exist while others might still be running..
+    # Big sounding ID loop! Each process runs its own chunk; the SharedArray-backed
+    # ABSCO tables stay alive as long as any process holds a reference to them.
 
     for sounding_id in sounding_id_list
 
 
-	# Skip existing file!
-	if isfile("$(sounding_id).h5")
+	# Skip existing file! (check the output directory, not the cwd)
+	if isfile(joinpath(args["output"], "$(sounding_id).h5"))
             @info "[MAIN] File exists. Skipping sounding $(sounding_id)"
             continue
         end

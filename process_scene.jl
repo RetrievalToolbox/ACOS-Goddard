@@ -20,6 +20,12 @@ function process_snid(
 
     @info "Processing $(snid)"
 
+    # Test hook: simulate an abrupt XRTM exit(1) to verify batch resilience
+    # (run.jl's supervisor must contain it). Enable with ACOS_TEST_KILL=<sounding_id>.
+    if haskey(ENV, "ACOS_TEST_KILL") && snid == parse(Int, ENV["ACOS_TEST_KILL"])
+        ccall(:exit, Cvoid, (Cint,), 1)
+    end
+
     N_sv = length(state_vector)
     fp_idx, frame_idx = common_inputs["fp_frame_idx"][snid]
 
@@ -513,8 +519,8 @@ function process_snid(
 
         # Print state vector updates after each iteration?
 
-        # Per-iteration output only for single-process runs
-        if nprocs() == 1
+        # Per-iteration output only when a single process is handling scenes
+        if nworkers() <= 1
             RE.print_state_vector_update(state_vector)
         end
 
@@ -566,7 +572,7 @@ function process_snid(
         state_vector
     )
 
-    if (nprocs() == 1) # Only output in single-process mode
+    if nworkers() <= 1 # Only output when a single process handles scenes
         RE.print_posterior(solver)
     end
 
