@@ -14,22 +14,24 @@ We recommend installing Julia via JuliaUp. Instructions can be found [here](http
 
 ### Installing packages needed for ACOS-Goddard
 
-The most convenient way to get started is to jump into the directory in which you have cloned ACOS-Goddard and install all required packages automatically. This is done by invoking Julia with the `project` argument:
+ACOS-Goddard is a Julia package itself, so the most convenient way to get started is to jump into the directory in which you have cloned it and let Julia install all required packages automatically. The `Project.toml` in the repository pins the `RetrievalToolbox` dependency via its `[sources]` section, so a single command is needed:
 
 ``` bash
 # (within the cloned directory)
-julia --project=./
+julia --project=./ -e 'using Pkg; Pkg.instantiate()'
 ```
 
-And from here, let Julia install all required packages:
-``` julia
-using Pkg;
-Pkg.add(path="https://www.github.com/US-GHG-Center/RetrievalToolbox.jl");
-Pkg.resolve();
-Pkg.instantiate();
-```
+This should ideally install the needed modules to run the example provided here. Note that the `Manifest.toml` created by this step is machine-specific and not tracked in the repository; in particular, users who develop `RetrievalToolbox` locally can `Pkg.develop(path=...)` their own copy without affecting other users of this repository.
 
-This should ideally install the needed modules to run the example provided here.
+### Repository layout
+
+The application is organized as follows:
+
+* `src/`: the application code itself. When Julia is started with `--project=./`, the application is available as the package `ACOSGoddard` (i.e. `using ACOSGoddard`).
+* `bin/run.jl`: the command-line launcher for single and multi-process runs (see below).
+* `scripts/`: driver scripts that run the application from within a Julia REPL (or as a script) with hard-coded arguments.
+* `test/`: simple unit tests, run via `julia --project=./ test/runtests.jl`.
+* `example_data/`: auxiliary data used by the provided example(s).
 
 ### Obtaining required auxiliary data
 
@@ -57,7 +59,7 @@ wget https://github.com/nasa/RtRetrievalFramework/raw/refs/heads/master/input/co
 wget https://github.com/nasa/RtRetrievalFramework/raw/refs/heads/master/input/oco/input/l2_oco_static_input.h5
 ```
 
-Note that the location of these two files is *hard-coded* inside our application (`./example_data/...`), so if you want to replace these files or their location, you have to manually make the appropriate changes inside the `*.jl` files.
+Note that the location of these two files is *hard-coded* inside our application, relative to the repository's `example_data/` directory. This path is resolved independently of the directory from which the application is launched. If you want to replace these files or their location, you have to change the `EXAMPLE_DATA` constant in `src/ACOSGoddard.jl`.
 
 ### Obtaining Spectroscopy
 
@@ -68,20 +70,20 @@ As of now, RetrievalToolbox supports spectroscopy in the ABSCO formats only, rec
 Running the provided example retrieval is done as follows, assuming that `XRTM_PATH` is correctly set and the needed auxiliary files are downloaded and placed in the correct directories. It is important that the `--project=./` argument is supplied, otherwise the Julia session has no knowledge of the additional packages needed by this application!
 
 ``` bash
-XRTM_PROGRESS=1 julia --project=./ ./from_repl.jl
+XRTM_PROGRESS=1 julia --project=./ scripts/from_repl.jl
 ```
 
 or from within Julia, when started with `--project=./`
 ``` julia
-include("from_repl.jl")
+include("scripts/from_repl.jl")
 ```
 
-The `from_repl.jl` script includes some reasonable default settings to run the provided example retrieval.
+The `scripts/from_repl.jl` driver includes some reasonable default settings to run the provided example retrieval. Further drivers for other experiments (e.g. `from_repl_JPLABSCO.jl`, `riyadh.jl`) live in the same `scripts/` folder.
 
 Note that RetrievalToolbox supports multi-threading for the monochromatic RT calculations, and the number of threads that can be utilized is determined by the `JULIA_NUM_THREADS` environment variable. So to speed up the demo retrieval, use
 
 ``` bash
-XRTM_PROGRESS=1 JULIA_NUM_THREADS=3 julia --project=./ ./from_repl.jl
+XRTM_PROGRESS=1 JULIA_NUM_THREADS=3 julia --project=./ scripts/from_repl.jl
 ```
 
 For this particular set-up, choosing `3` threads tends to provide the best benefit, using more threads does not achieve notable speed-up in our experience. The high-accuracy approximation technique (LSI) cannot yet benefit from multi-threading. For parallel processing of multiple **soundings** via, e.g., GNU Parallel, users might want to benchmark which combination of parallel instances vs. the number of threads to use. The memory footprint also changes when using more than one thread.
@@ -100,15 +102,15 @@ notebook()
 
 which will start the Jupyter server and open a web browser. Alternatively, users can also spawn Jupyter(Lab) from their preferred shell (`jupyter`, or `juptyer-lab`) and then navigate to the location of the example notebooks.
 
-### Command line arguments for the `run.jl` script
+### Command line arguments for the `bin/run.jl` launcher
 
-Instead of running `from_repl.jl`, users can of course tailor the inputs to the retrieval algorithm. Below is an example of how to call `run.jl`, which is the main application to be used. Like before, this assumes that the required auxiliary data is downloaded and placed into the correct folders, and that `XRTM_PATH` is correctly set. The below example runs a single retrieval with the sounding ID `2021030111564431`. To process several soundings, users can invoke the `--sounding_id_list` command line argument, explained further below.
+Instead of running `scripts/from_repl.jl`, users can of course tailor the inputs to the retrieval algorithm. Below is an example of how to call `bin/run.jl`, which is the main application to be used. Like before, this assumes that the required auxiliary data is downloaded and placed into the correct folders, and that `XRTM_PATH` is correctly set. The below example runs a single retrieval with the sounding ID `2021030111564431`. To process several soundings, users can invoke the `--sounding_id_list` command line argument, explained further below.
 
 !!! note "Reminder!"
     Users **must** first obtain the required data (spectroscopy, solar model, common inputs) first, otherwise the application **will not run**!
 
 ``` bash
-XRTM_PROGRESS=1 JULIA_NUM_THREADS=3 julia --project=./ ./run.jl \
+XRTM_PROGRESS=1 JULIA_NUM_THREADS=3 julia --project=./ bin/run.jl \
         --solar_model ./example_data/l2_solar_model.h5 \
         --L1b ./example_data/2021030111564431_inputs.h5 \
         --L2Met ./example_data/2021030111564431_inputs.h5 \
@@ -147,7 +149,7 @@ Each command line argument will be explained below.
 
 * `--sounding_id_list`: Points to the path of a file that contains a list of 16-digit OCO-type sounding IDs. The file should be a text file with sounding IDs, one per line. When performing retrievals for many scenes, it can be advantageous to use this open instead of calling the algorithm for every scene individually, as one suffers the compilation step every time the algorithm is freshly called.
 
-* `--output`: Path to the directory in which the output file will be written. **NOTE!** Within this application, any existing output file is automatically **overwritten**. If you need to skip existing files, it is best to implement those checks within the script(s) that execute the application. Alternatively, users can modify the code in `main.jl`. A single output file is created for each individual sounding ID; users who need a different solution (e.g. writing results into a big parallel NetCDF file) will need to write their own code.
+* `--output`: Path to the directory in which the output file will be written. **NOTE!** Within this application, any existing output file is automatically **overwritten**. If you need to skip existing files, it is best to implement those checks within the script(s) that execute the application. Alternatively, users can modify the `main` function in `src/ACOSGoddard.jl`. A single output file is created for each individual sounding ID; users who need a different solution (e.g. writing results into a big parallel NetCDF file) will need to write their own code.
 
 * `--touch_init`: (optional) Determines whether the program will write an *init*-file to signify that this particular sounding ID has started processing. This is useful for book-keeping and to isolate soundings that make the program crash. Once the output file is successfully written out, the *init*-file is removed. The default is `true`.
 
@@ -185,10 +187,10 @@ Each command line argument will be explained below.
 
 ## Parallel processing
 
-The application supports rudimentary parallel processing via Julia's built-in functions for distributed computing. From a user perspective, the only required change is to execute the script with multiple processes (or workers) with the `-p` flag, and ACOS Goddard will take care of the rest. In our example shipped in this repository, one would run 3 parallel processes in total to process all 3 IDs in the `sounding_id_list.txt` files at the same time. Note that the `-p` flag denotes the number of additional worker processes, so the total number of available processes is that number plus one.
+The application supports rudimentary parallel processing via Julia's built-in functions for distributed computing. From a user perspective, the only required change is to pass the number of workers to the launcher via the `--np` flag, and ACOS Goddard will take care of the rest. Workers are started in staggered batches (so that many simultaneous cold starts do not saturate a shared filesystem), and each worker runs with the number of threads given by the `--worker-threads` flag (by default, the number of threads the master itself was started with). In our example shipped in this repository, one would run 3 parallel processes in total to process all 3 IDs in the `example_data/sounding_id_list.txt` file at the same time. Note that the `--np` flag denotes the number of **additional** worker processes, so the total number of available processes is that number plus one.
 
 ``` bash
-XRTM_PROGRESS=1 JULIA_NUM_THREADS=1 julia --project=./ -p 2 ./run.jl \
+XRTM_PROGRESS=1 julia --project=./ bin/run.jl --np 2 --worker-threads 1 \
         --solar_model ./example_data/l2_solar_model.h5 \
         --L1b ./example_data/2021030111564431_inputs.h5 \
         --L2Met ./example_data/2021030111564431_inputs.h5 \
@@ -201,7 +203,7 @@ XRTM_PROGRESS=1 JULIA_NUM_THREADS=1 julia --project=./ -p 2 ./run.jl \
         --co2_scale_weak 0.994 \
         --co2_scale_strong 0.998 \
         --h2o_spec ./example_data/h2o_v52.hdf \
-        --sounding_id_list sounding_id_list.txt \
+        --sounding_id_list example_data/sounding_id_list.txt \
         --spec 1,2,3 \
         --polarized true \
         --Lambertian false \
@@ -214,9 +216,11 @@ XRTM_PROGRESS=1 JULIA_NUM_THREADS=1 julia --project=./ -p 2 ./run.jl \
         --max_iterations 10
 ```
 
-Note that the ACOS Goddard application is not only spawned three times - we are making use of the `SharedArray` type for distributed computing in Julia such that the big spectroscopy tables are only loaded into memory **once**, and all worker processes access the same data. The `-p` flag determines the number of **additional** processes that are spawned; so `-p 2` will spawn 2 more processes, and ACOS Goddard will perform retrievals on a total of 3 parallel processes. In multi-processing mode, logging outputs are filtered, so any logging message that does not start with `[MAIN]` is suppressed; users who want a different behavior should edit the corresponding code in `main.jl`, or change the corresponding logging message to start with `[MAIN]` if a particular log message is wanted in multi-processing mode.
+Note that the ACOS Goddard application is not only spawned three times - we are making use of the `SharedArray` type for distributed computing in Julia such that the big spectroscopy tables are only loaded into memory **once**, and all worker processes access the same data. The `--np` flag determines the number of **additional** processes that are spawned; so `--np 2` will spawn 2 more processes, and ACOS Goddard will perform retrievals on a total of 3 parallel processes. In multi-processing mode, logging outputs are filtered, so any logging message that does not start with `[MAIN]` is suppressed; users who want a different behavior should edit the corresponding code in `src/ACOSGoddard.jl`, or change the corresponding logging message to start with `[MAIN]` if a particular log message is wanted in multi-processing mode.
 
-Users are encouraged to try out various combinations of numbers of **additional** processes (`-p`) and numbers of threads (`JULIA_NUM_THREADS`) for optimal throughput, and results are likely to differ for different computing systems.
+Alternatively, Julia's `-p` flag also works (e.g. `julia --project=./ -p 2 bin/run.jl ...`), however those workers are launched before the launcher script runs, so the worker handshake timeout must then be exported in the shell (e.g. `export JULIA_WORKER_TIMEOUT=600`).
+
+Users are encouraged to try out various combinations of numbers of **additional** processes (`--np`) and numbers of threads per worker (`--worker-threads`) for optimal throughput, and results are likely to differ for different computing systems.
 
 Early tests on a 32-core node with 64G memory indicate that it ~16 processes with 2 threads each will likely still run, whereas more processes or threads will hit the memory limit soon for a regular configuration. Work to optimize the multi-process batch processing is ongoing. Note that applications built with RetrievalToolbox are generally quite memory-hungry, most objects persist to allow users to introspect most aspects of the retrieval at any given time.
 

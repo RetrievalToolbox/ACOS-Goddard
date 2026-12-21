@@ -13,7 +13,7 @@ The pre-calculated spectroscopy tables, known as ABSCO, can be found [here](http
 
 Users should be aware that those scale factors (the ones mentioned in the ABSCO documentation) were partially derived using retrievals using the NASA ACOS algorithm, and there is no expectation that these must also be the best choice for ACOS-Goddard. Differences in algorithm details and underlying calculations will likely necessitate different scaling factors to be used to achieve like-for-like results between reference ACOS and ACOS-Goddard.
 
-The scale factors can be modified through command line arguments given to the main script (`run.jl` or `run_mpi.jl`) via `--o2_scale 1.0`, `--co2_scale_weak 0.996` or `--co2_scale_strong 1.001`, for example, which will scale the oxygen spectroscopy data, and the CO$_2$ spectroscopy data for the weak (1.6 µm) and strong (2.06 µm) bands respectively.
+The scale factors can be modified through command line arguments given to the main script (`bin/run.jl`) via `--o2_scale 1.0`, `--co2_scale_weak 0.996` or `--co2_scale_strong 1.001`, for example, which will scale the oxygen spectroscopy data, and the CO$_2$ spectroscopy data for the weak (1.6 µm) and strong (2.06 µm) bands respectively.
 
 ### ABSCO scale factor tuning
 

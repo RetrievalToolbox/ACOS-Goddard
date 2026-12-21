@@ -71,7 +71,7 @@ echo "XRTM path: ${XRTM_PATH}"
 cd ${SRCDIR}
 
 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 JULIA_NUM_THREADS=3 \
-    julia --project=./ ${SRCDIR}/run.jl \
+    julia --project=${SRCDIR} ${SRCDIR}/bin/run.jl \
                   --solar_model ${SRCDIR}/example_data/l2_solar_model.h5 \
                   --L1b ${L1B_FILE} \
                   --L2Met ${L2MET_FILE} \

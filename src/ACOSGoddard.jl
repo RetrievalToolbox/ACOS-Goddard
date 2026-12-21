@@ -1,6 +1,7 @@
+module ACOSGoddard
+
 # The retrieval toolkit - every function you use with a RE.xxx is from there
 # Any other function is either from a third-party module or from this repo.
-
 using RetrievalToolbox
 const RE = RetrievalToolbox
 
@@ -21,6 +22,9 @@ using Unitful
 using TimerOutputs
 
 
+# Directory with the static data files that ship with the application
+const EXAMPLE_DATA = joinpath(pkgdir(ACOSGoddard), "example_data")
+
 # Functions to read in data
 include("io.jl")
 # Function to create a state vector
@@ -33,20 +37,10 @@ include("forward_model.jl")
 include("NUS.jl")
 # Routines to process the results
 include("collect_results.jl")
+# This is where the cmdline arguments are processed
+include("args.jl")
 
-logger = ConsoleLogger(stderr, Logging.Info);
-global_logger(logger);
-
-# During multi-processing, let us reduce the number of log messages printed out
-function multi_filter(log_args)
-    startswith(log_args.message, "[MAIN]")
-end
-
-# Reduce log messages only when more than one process handles scenes (a single
-# scene-processing process produces no interleaved spam, so keep it verbose)
-if nworkers() > 1
-    global_logger(ActiveFilteredLogger(multi_filter, global_logger()));
-end
+export main, julia_main
 
 """
 Splits a vector into near-equal chunks. If the vector is shorter than the number of
@@ -71,8 +65,14 @@ end
     after the publish is handled identically: the handler simply blocks until the
     root is done loading.
 =#
-const ABSCOS_SHARED = Ref{Any}()
-const ABSCOS_READY = Base.Event()
+
+# Runtime state - recreated on every process in `__init__` so that nothing
+# process-dependent gets baked into the precompilation cache.
+function __init__()
+    global ABSCOS_SHARED = Ref{Any}()
+    global ABSCOS_READY = Base.Event()
+end
+
 get_shared_abscos() = (wait(ABSCOS_READY); ABSCOS_SHARED[])
 
 #=
@@ -80,7 +80,7 @@ get_shared_abscos() = (wait(ABSCOS_READY); ABSCOS_SHARED[])
 =#
 
 # Number of pressure levels on the retrieval grid
-N_RT_lev = 20
+const N_RT_lev = 20
 # What number type we use (keep this Float64)
 #=
     Note - for flexibility, RetrievalToolbox does not use many explicit Float64 variables
@@ -88,13 +88,25 @@ N_RT_lev = 20
     of mostly Float32 to save memory. XRTM, however, explicitly requires Float64s in many
     functions, hence we have no choice but to leave this as Float64 for the time being.
 =#
-my_type = Float64
+const my_type = Float64
 
-# This is where the cmdline arguments are processed
-include("args.jl")
+# During multi-processing, let us reduce the number of log messages printed out
+multi_filter(log_args) = startswith(log_args.message, "[MAIN]")
 
+function _setup_logging()
+    global_logger(ConsoleLogger(stderr, Logging.Info))
+    # Reduce log messages only when more than one process handles scenes (a single
+    # scene-processing process produces no interleaved spam, so keep it verbose)
+    if nworkers() > 1
+        global_logger(ActiveFilteredLogger(multi_filter, global_logger()))
+    end
+end
 
 function main(ARGS_in; process_scenes::Bool = true)
+
+    # Set up logging on this process (depends on the process topology, hence not
+    # done at module load time)
+    _setup_logging()
 
     #=
         Prepare the paths that contain the input data
@@ -394,7 +406,7 @@ function main(ARGS_in; process_scenes::Bool = true)
     end
 
     # Need some static data (NUS grid, CO2 covariance matrix)
-    h5_oco_static = h5open("./example_data/l2_oco_static_input.h5", "r")
+    h5_oco_static = h5open(joinpath(EXAMPLE_DATA, "l2_oco_static_input.h5"), "r")
 
     #=
         Non-uniform sampling (NUS) grid
@@ -440,17 +452,17 @@ function main(ARGS_in; process_scenes::Bool = true)
         @info "Reading aerosol MIE tables ..."
 
         miemom_ice = read_ACOS_aerosol(
-            "example_data/l2_aerosol_combined.h5",
+            joinpath(EXAMPLE_DATA, "l2_aerosol_combined.h5"),
             "ice_cloud_MODIS6_deltaM_50",
             wavelength=true
         )
         miemom_water = read_ACOS_aerosol(
-            "example_data/l2_aerosol_combined.h5",
+            joinpath(EXAMPLE_DATA, "l2_aerosol_combined.h5"),
             "wc_008",
             wavelength=true
         )
         miemom_strat = read_ACOS_aerosol(
-            "example_data/l2_aerosol_combined.h5",
+            joinpath(EXAMPLE_DATA, "l2_aerosol_combined.h5"),
             "strat",
             wavelength=true
         )
@@ -458,7 +470,7 @@ function main(ARGS_in; process_scenes::Bool = true)
         # All five tropospheric types are pre-read; every scene picks its top two
         trop_types = ["DU", "SS", "BC", "OC", "SO"]
         miemom_trop = Dict(name => read_ACOS_aerosol(
-            "example_data/l2_aerosol_combined.h5",
+            joinpath(EXAMPLE_DATA, "l2_aerosol_combined.h5"),
             name,
             wavelength=true
         ) for name in trop_types)
@@ -993,3 +1005,14 @@ function main(ARGS_in; process_scenes::Bool = true)
 
 end
 
+
+
+# Entry point for PackageCompiler.jl (`create_app`)
+function julia_main()::Cint
+
+    main(ARGS)
+    return 0
+
+end
+
+end # module

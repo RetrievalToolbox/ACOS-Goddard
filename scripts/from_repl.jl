@@ -1,16 +1,18 @@
 #=
 This code snippet demonstrates how one can supply command line arguments into the
-application while running from a Julia REPL. There must be a list of arguments,
-`my_args` here, in which the arguments and values are listed as strings. The order of
-argument-value pairs does not matter, however it is required that the corresponding
-value must follow the argument descriptor, just like in a normal command line.
+application while running from a Julia REPL (or as a script, e.g.
+`julia --project=<path to this repo> scripts/from_repl.jl`). There must be a list of
+arguments, `my_args` here, in which the arguments and values are listed as strings. The
+order of argument-value pairs does not matter, however it is required that the
+corresponding value must follow the argument descriptor, just like in a normal command
+line.
 
-The list of strings is then added to the command line argument variable of the currently
-running Julia session.
+The list is then passed straight into `ACOSGoddard.main`.
 
 =#
 
 using Distributed
+using ACOSGoddard
 
 my_args = [
     #"--solar_model", "./data/hybrid_reference_spectrum_p005nm_resolution_c2022-11-30_with_unc.nc",
@@ -43,19 +45,11 @@ my_args = [
 ]
 
 if nprocs() > 1
-    # For multi-processing we must @everywhere all these calls
-    @everywhere my_args = $my_args
-    @everywhere empty!(ARGS)
-    @everywhere push!(ARGS, my_args...)
-
-    @everywhere include("main.jl")
-    @everywhere main(ARGS)
+    # For multi-processing we must run on all processes
+    @everywhere using ACOSGoddard
+    @everywhere ACOSGoddard.main($my_args)
 else
     # In case of single processing, users might want to inspect the results contents of
     # the buffer, the solver and the forward model keyword arguments.
-    empty!(ARGS)
-    push!(ARGS, my_args...)
-
-    include("main.jl")
-    main(ARGS)
+    ACOSGoddard.main(my_args)
 end
